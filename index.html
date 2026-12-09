@@ -1050,6 +1050,11 @@ option{background:#1a1a23}
             <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – Plus rapide</option>
             <option value="claude-sonnet-4-5-20250929">Sonnet 4.5 – Ancien moteur</option>
           </select>
+          <select class="fs" id="peps-effort" style="margin-top:6px">
+            <option value="low" selected>Réflexion courte – rapide (recommandé)</option>
+            <option value="medium">Réflexion moyenne</option>
+            <option value="high">Réflexion longue – plus lent</option>
+          </select>
         </div>
         <div class="fg">
           <label class="fl">Directives supplémentaires</label>
@@ -1534,6 +1539,7 @@ async function pepsEnrich(resumeDone = []) {
   const directives      = document.getElementById('peps-directives').value.trim();
   const lang            = document.getElementById('peps-lang').value;
   const pepsModel       = document.getElementById('peps-model')?.value || 'claude-opus-5-5';
+  const pepsEffort      = document.getElementById('peps-effort')?.value || 'low';
   const pepsReview      = false; // relecture IA désactivée (trop longue) : contrôle local seulement
 
   // ALL rows get unique content — parent + enfant
@@ -1800,8 +1806,9 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         const res = await fetch(`${PROXY.anthropic}/v1/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-api-key': S.apiKey, 'anthropic-version': '2023-06-01' },
-          body: JSON.stringify({ model: pepsModel, max_tokens: 12000,
-            system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] })
+          body: JSON.stringify(Object.assign({ model: pepsModel, max_tokens: 12000,
+            system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] },
+            /-5-5$/.test(pepsModel) ? { output_config: { effort: pepsEffort } } : {}))
         });
 
         if (!res.ok) {
@@ -1898,6 +1905,8 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
 
       } catch(e) {
         lastErr = e;
+        console.warn(`Peps SKU ${sku} tentative ${attempt} échouée :`, e.message);
+        if (attempt === 1) sub.textContent = '1re tentative : ' + (e.message||'').substring(0,60);
       }
     }
 
