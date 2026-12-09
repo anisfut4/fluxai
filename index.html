@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FluxAI – Enrichissement Amazon</title>
+<title>FluxAI – Enrichissement Amazon (v23 Opus)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23f5c840'/%3E%3Ctext x='50' y='68' font-family='Arial Black,Arial,sans-serif' font-weight='900' font-size='58' fill='%231a1200' text-anchor='middle'%3EF%3C/text%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
 <style>
@@ -514,7 +514,9 @@ option{background:#1a1a23}
     <div class="fg"><label class="fl">Mots-clés SEO prioritaires</label><textarea class="ft" id="ctx-kw" style="min-height:50px">décoration fête, idée cadeau, anniversaire, mariage, EVJF, livraison rapide</textarea></div>
     <div class="fg"><label class="fl">Modèle IA</label>
       <select class="fs" id="ctx-model">
-        <option value="claude-sonnet-4-20250514">Sonnet 4 – Qualité ✦</option>
+        <option value="claude-opus-5-5">Opus 5.5 – Qualité max ✦</option>
+        <option value="claude-sonnet-5-5">Sonnet 5.5 – Équilibré</option>
+        <option value="claude-sonnet-4-20250514">Sonnet 4 – Ancien</option>
         <option value="claude-haiku-4-5-20251001">Haiku 4.5 – Rapide & Éco</option>
       </select>
     </div>
@@ -1042,6 +1044,14 @@ option{background:#1a1a23}
           </div>
         </div>
         <div class="fg">
+          <label class="fl">Modèle IA (rédaction)</label>
+          <select class="fs" id="peps-model">
+            <option value="claude-opus-5-5" selected>Claude Opus 5.5 – Qualité max ✦</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – Plus rapide</option>
+            <option value="claude-sonnet-4-5-20250929">Sonnet 4.5 – Ancien moteur</option>
+          </select>
+        </div>
+        <div class="fg">
           <label class="fl">Directives supplémentaires</label>
           <textarea class="ft" id="peps-directives" rows="2" placeholder="Instructions prioritaires - agit comme pré-prompt. Ex: Mentionne Made in France, ton premium B2B, insiste sur l'aspect festif..."></textarea>
         </div>
@@ -1222,6 +1232,81 @@ function pepsSmartTruncate(str, maxLen) {
   if (boundary > 0) return cut.substring(0, boundary).replace(/[,\s]+$/, '');
   // No word boundary found at all (single very long word) — return empty rather than break the limit or cut mid-word
   return '';
+}
+
+
+// ============ Référentiel SEO SGMB : contrôles automatiques ============
+const PEPS_STOP = new Set(['le','la','les','un','une','des','de','du','d','en','avec','pour','par','sur','sous','dans','sans','et','ou','ni','a','au','aux','l']);
+function pepsDeaccent(str){ return String(str||'').normalize('NFD').replace(/[̀-ͯ]/g,''); }
+function pepsBytes(str){ return new TextEncoder().encode(String(str||'')).length; }
+function pepsWords(str){ return pepsDeaccent(str).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+function pepsParseJSON(raw){
+  const clean = String(raw||'').replace(/```json|```/g,'').trim();
+  try { return JSON.parse(clean); } catch(_) {}
+  const a = clean.indexOf('{'), b = clean.lastIndexOf('}');
+  if (a >= 0 && b > a) return JSON.parse(clean.substring(a, b+1));
+  throw new Error('JSON introuvable');
+}
+function pepsCleanKeywords(kw, visibleText, maxBytes){
+  const visible = new Set(pepsWords(visibleText));
+  const seen = new Set(); const out = [];
+  for (const w of pepsDeaccent(kw||'').toLowerCase().replace(/[^a-z0-9\s-]/g,' ').split(/\s+/)) {
+    if (!w || w.length < 2 || PEPS_STOP.has(w) || visible.has(w) || seen.has(w)) continue;
+    const base = w.replace(/s$/,'');
+    if (seen.has(base) || seen.has(base+'s')) continue;
+    if (pepsBytes([...out, w].join(' ')) > maxBytes) break;
+    seen.add(w); out.push(w);
+  }
+  return out.join(' ');
+}
+function pepsAudit(gen, row, isChild){
+  const issues = [];
+  const ta = gen.titre_amazon || '', t = gen.titre || '', hl = gen.highlight_amazon || '';
+  const bullets = (gen.bullets || []).filter(Boolean);
+  if (ta.length > 75) issues.push(`Titre Amazon trop long (${ta.length}/75) : raccourcis à 65-72 caractères`);
+  if (t.length > 200) issues.push(`Titre trop long (${t.length}/200)`);
+  if (hl.length > 125) issues.push(`Highlight trop long (${hl.length}/125) : vise 110-120`);
+  // Mot répété plus de deux fois (marque comprise)
+  const cnt = {}; pepsWords(ta).filter(w => !PEPS_STOP.has(w) && !/^\d+$/.test(w)).forEach(w => cnt[w] = (cnt[w]||0)+1);
+  Object.entries(cnt).filter(([w,n]) => n > 2).forEach(([w,n]) => issues.push(`Titre Amazon : le mot "${w}" apparaît ${n} fois (max 2, marque comprise)`));
+  // Mots tout en majuscules
+  const caps = [ta, t].join(' ').split(/\s+/).filter(w => /^[A-ZÀ-Ý]{4,}$/.test(w) && !['SMMA','EVJF','LGBT'].includes(w));
+  if (caps.length) issues.push(`Mots tout en majuscules dans le titre : ${[...new Set(caps)].join(', ')}`);
+  // Puces
+  if (bullets.length < 3) issues.push(`Seulement ${bullets.length} puce(s) : il en faut au moins 3`);
+  if (bullets.length > 6) issues.push(`${bullets.length} puces : 6 au maximum`);
+  bullets.forEach((b,i) => {
+    if (b.length > 200) issues.push(`Puce ${i+1} trop longue (${b.length}/200)`);
+    if (!/^[^:]{2,45} : /.test(b)) issues.push(`Puce ${i+1} : format "En-Tête Court : description" non respecté`);
+    if (/\.\s*$/.test(b)) issues.push(`Puce ${i+1} : supprime le point final`);
+  });
+  const heads = bullets.map(b => pepsDeaccent(b.split(':')[0]).toLowerCase().trim());
+  if (new Set(heads).size < heads.length) issues.push('Deux puces ont le même en-tête : chaque puce doit apporter une information unique');
+  // Allégations interdites, abréviations, caractères interdits
+  const all = [ta, t, hl, ...bullets, gen.description_courte||'', gen.description_longue||''].join(' \n ');
+  const allN = pepsDeaccent(all).toLowerCase();
+  ['ecologique','eco-responsable','ecoresponsable','respectueux de l\'environnement','antimicrobien','antibacterien','biodegradable','zero dechet'].forEach(c => {
+    if (allN.includes(c)) issues.push(`Allégation interdite sans certification : "${c}"`);
+  });
+  const abbr = all.match(/\b(pcs|qté|qte|env\.|dim\.|approx\.)/gi);
+  if (abbr) issues.push(`Abréviations interdites : ${[...new Set(abbr.map(a=>a.toLowerCase()))].join(', ')}`);
+  if (/[™®©★]|[\u{1F300}-\u{1FAFF}]/u.test(all)) issues.push('Caractères interdits (™ ® © ★ ou emoji)');
+  // Mots-clés
+  const kwN = pepsDeaccent(gen.mots_cles_recherche||'').toLowerCase();
+  if (!kwN.trim()) issues.push('Mots-clés de recherche vides');
+  const titleWords = new Set(pepsWords(ta + ' ' + t));
+  const dup = pepsWords(kwN).filter(w => titleWords.has(w) && !PEPS_STOP.has(w));
+  if (dup.length > 3) issues.push(`Mots-clés : ${dup.length} mots déjà dans le titre (${[...new Set(dup)].slice(0,6).join(', ')}) : remplace-les par des synonymes ou usages`);
+  // Cohérence de quantité
+  const n = parseInt(String(row["Nombre d'articles"] || row['Quantité par lot'] || '').replace(/\D/g,''), 10);
+  if (n > 1 && !new RegExp('\\b' + n + '\\b').test(ta)) issues.push(`Titre Amazon : la quantité ${n} (Nombre d'articles / Quantité par lot) n'apparaît pas`);
+  // Parent sans variation
+  if (!isChild) {
+    const col = pepsDeaccent(row['Couleur']||'').toLowerCase().trim();
+    if (col && col.length > 2 && pepsDeaccent(ta).toLowerCase().includes(col) && String(row['Variation']||'').toLowerCase() === 'parent')
+      issues.push(`Titre du parent : retire la couleur "${row['Couleur']}" (elle va dans les enfants)`);
+  }
+  return issues;
 }
 
 function pepsSanitize(str) {
@@ -1448,6 +1533,8 @@ async function pepsEnrich(resumeDone = []) {
   const defaultBrand    = document.getElementById('peps-default-brand').value.trim() || 'Sparklers Club';
   const directives      = document.getElementById('peps-directives').value.trim();
   const lang            = document.getElementById('peps-lang').value;
+  const pepsModel       = document.getElementById('peps-model')?.value || 'claude-opus-5-5';
+  const pepsReview      = false; // relecture IA désactivée (trop longue) : contrôle local seulement
 
   // ALL rows get unique content — parent + enfant
   const allRows = pepsRows;
@@ -1529,7 +1616,7 @@ Le titre DOIT contenir quand applicable (audit: 40 fiches sans nombre d'articles
 ═══════════════════════════════════════════
 DÉFAUT #3 — MOTS REDONDANTS (mots répétés >2 fois)
 ═══════════════════════════════════════════
-- AUCUN mot ne doit apparaître plus de 2 fois dans un titre (hors prépositions/articles)
+- AUCUN mot ne doit apparaître plus de 2 fois dans un titre, MARQUE COMPRISE (hors prépositions/articles) — règle Amazon vérifiée
 - Mots problématiques détectés dans le catalogue: "main", "verre", "gobelet", "hélium", "électrique", "bouteille", "réutilisable", "piscine", "fluo" — vérifie-les particulièrement
 - Utilise des synonymes plutôt que répéter
 
@@ -1561,37 +1648,44 @@ HIGHLIGHT AMAZON (Item Type Highlights) — 125 CARACTÈRES MAX STRICT
 - Exemple: "Polypropylène PP, Sans BPA, Lave-Vaisselle, 100% Recyclable, Empilable, Résistant"
 
 ═══════════════════════════════════════════
-BULLETS — EXACTEMENT 6, MAX 200 CHARS CHACUN (audit: 141 fiches avec 0-1 bullets = grade D direct)
+MÉTHODE OBLIGATOIRE (référentiel SGMB du 08/12/2026) — À FAIRE AVANT D'ÉCRIRE
 ═══════════════════════════════════════════
-⚠️ MARGE DE SÉCURITÉ OBLIGATOIRE: cible 170-190 caractères par bullet, JAMAIS plus de 200. Compte avant de répondre.
-- STRUCTURE OBLIGATOIRE: "En-Tête Court : description détaillée avec bénéfice concret et mot-clé SEO"
-- Exemples calibrés:
-  "Résistant et Durable : supporte jusqu'à 150 cycles de lave-vaisselle sans déformation ni perte de transparence"
-  "Qualité Professionnelle : polypropylène alimentaire certifié CE, résistant aux chocs et aux hautes températures"
-- Commence par Majuscule, PAS de point final
-- Chaque bullet = information UNIQUE (zéro répétition entre bullets, zéro répétition du titre)
-- Chiffres 1-9 en toutes lettres SAUF mesures/modèles ("deux faces" mais "25 cl", "lot de 6")
-- INTERDIT: emojis, ™ ® © …, allégations interdites Amazon FR ("écologique", "éco-responsable", "respectueux de l'environnement", "antimicrobien", "antibactérien", "biodégradable" sans certification)
-- INTERDIT: subjectif non prouvé, garanties commerciales, liens, coordonnées
-- Ordre des 6 bullets: 1-Bénéfice principal produit, 2-Matériau/qualité, 3-Usage/occasions, 4-Caractéristique technique différenciante, 5-Facilité entretien/utilisation, 6-Origine/certification/conformité
+1. EXPRESSIONS CIBLES D'ABORD : liste 8 à 15 expressions qu'un acheteur taperait (produit, synonymes, usage, occasion), tirées UNIQUEMENT de la carte produit. Aucun volume de recherche inventé.
+2. RÉPARTIR : expression principale dans le titre Amazon ; secondaires dans le highlight et les puces ; le reste dans les mots-clés. Un mot déjà visible (titre) n'est pas répété dans les mots-clés.
+3. COHÉRENCE : la quantité du titre = « Nombre d'articles » / « Quantité par lot » = contenu décrit dans les puces. Couleur et matériau identiques partout. Titre du PARENT sans taille ni couleur.
+4. N'INVENTE RIEN : pas d'origine, certification, durée, dimension, norme ou caractéristique absente de la carte produit ou des directives. Dans le doute, laisse vide.
 
 ═══════════════════════════════════════════
-MOTS-CLÉS RECHERCHE (generic_keywords) — audit: 313 fiches SANS mots-clés = invisibles
+PUCES (bullets) — DE 3 À 6, MAX 200 CARACTÈRES CHACUNE (règle R-SEO-04)
 ═══════════════════════════════════════════
-- TOUJOURS remplir — jamais vide
-- Séparés par ESPACES uniquement, tout en MINUSCULES, zéro ponctuation
-- ZÉRO mot déjà présent dans le titre (Amazon les indexe déjà)
-- ZÉRO mots vides (le la les un une des de du en avec pour par sur et ou)
-- ZÉRO marques, ASIN, superlatifs, termes temporaires
-- CONTENU STRATÉGIQUE: synonymes du produit, termes de recherche alternatifs, usages, contextes, variantes régionales, abréviations
-- Singulier OU pluriel, pas les deux
-- Max 200 caractères
-- Exemple gobelet: "verre plastique fete festival evenement bar traiteur anniversaire soiree camping pique-nique aperitif"
+Six INTENTIONS éditoriales, dans cet ordre (ce ne sont PAS des intitulés imposés) :
+ 1. Bénéfice principal du produit
+ 2. Caractéristiques essentielles : quantité, dimensions, durée, couleur, contenu du lot
+ 3. Utilisations, occasions et besoins auxquels répond le produit
+ 4. Qualité, praticité, avantages concrets
+ 5. Facilité d'utilisation, conseils pratiques ou compatibilité
+ 6. Information complémentaire réellement utile (sécurité, conformité si pertinent)
+- NOMBRE : écris autant de puces que le produit a d'arguments PROUVÉS par la carte produit : 3 minimum, 6 maximum. Mieux vaut 4 puces solides que 6 dont 2 de remplissage.
+- Chaque puce répond à au moins une question : pour qui / quel besoin ; pour quoi faire / quelle occasion ; où, quand, avec quoi ; quelle preuve (nombre, dimension, matière, contenu). Une puce sans chiffre ni fait vérifiable est à réécrire. Une liste de mots séparés par des virgules n'est pas une puce.
+- FORME : "En-Tête Court : description avec bénéfice concret et mot-clé". Majuscule au début, PAS de point final. Cible 170-190 caractères, JAMAIS plus de 200.
+- Aucune répétition entre puces ni avec le titre. Chiffres 1 à 9 en toutes lettres sauf mesures et modèles ("deux faces" mais "25 cl", "lot de 6").
+- PAS de puce dédiée à l'entretien ou au pays d'origine (ils vont dans les attributs / la description). La sécurité utile à l'acheteur reste possible en dernière puce.
+- INTERDIT : abréviations ("pcs", "qté", "env.", "dim."), mots tout en majuscules, emojis, ™ ® ©, subjectif non prouvé, garanties commerciales, liens, coordonnées.
+- ALLÉGATIONS INTERDITES Amazon FR sans certification : "écologique", "éco-responsable", "respectueux de l'environnement", "antimicrobien", "antibactérien", "biodégradable", "zéro déchet".
+
+═══════════════════════════════════════════
+MOTS-CLÉS RECHERCHE (generic_keywords) — MOINS DE 200 OCTETS
+═══════════════════════════════════════════
+- TOUJOURS remplis. Séparés par des ESPACES, tout en minuscules, SANS ACCENT (un accent compte 2 octets : "fete", "soiree", "anniversaire"), zéro ponctuation.
+- Amazon ignore le champ ENTIER au-delà de la limite : vise 170-195 caractères sans accent.
+- ZÉRO mot déjà présent dans le titre Amazon ou le titre. ZÉRO mot vide (le la les un une des de du en avec pour par sur et ou). ZÉRO marque, ASIN, superlatif, terme temporaire.
+- Contenu : synonymes, autres façons de chercher, usages, contextes, variantes régionales. Singulier OU pluriel, pas les deux.
+- Exemple gobelet : "verre plastique fete festival evenement bar traiteur anniversaire soiree camping pique-nique aperitif"
 
 ═══════════════════════════════════════════
 MOTS-CLÉS BACKEND — max 100 caractères
 ═══════════════════════════════════════════
-- Mêmes règles, termes COMPLÉMENTAIRES non utilisés dans mots-clés recherche
+- Mêmes règles (sans accent, minuscules, espaces), termes COMPLÉMENTAIRES non utilisés dans mots-clés recherche
 - Fautes de frappe courantes exclues, variantes orthographiques incluses
 
 ═══════════════════════════════════════════
@@ -1625,7 +1719,7 @@ Tu dois INFÉRER et remplir les attributs structurés depuis les données produi
 RÈGLE: n'invente RIEN — infère uniquement depuis les données fournies. Si une info est indéterminable, mets une chaîne vide.
 
 Retourne UNIQUEMENT du JSON valide, sans markdown, sans backticks:
-{"titre":"...max 200c casse correcte...","titre_amazon":"...max 75c strict Marque>Type>Attribut>Variation casse correcte...","highlight_amazon":"...max 125c groupes mots Majuscule virgule...","marque":"...","bullets":["En-Tête : description","En-Tête : description","En-Tête : description","En-Tête : description","En-Tête : description","En-Tête : description"],"description_courte":"...max 500c...","description_longue":"...max 2000c 4 paragraphes...","mots_cles_recherche":"...espaces minuscules zero-mot-du-titre 200c...","mots_cles_backend":"...complementaires espaces minuscules 100c...","attributs":{"couleur":"...","materiau":"...","theme":"...","pays_origine":"...","occasions":["occ1","occ2","occ3","occ4"],"public_cible_1":"...","public_cible_2":"...","type_article":"..."}}`;
+{"expressions_cibles":["8 à 15 expressions acheteur"],"titre":"...max 200c casse correcte...","titre_amazon":"...max 75c strict Marque>Type>Attribut>Variation casse correcte...","highlight_amazon":"...max 125c groupes mots Majuscule virgule...","marque":"...","bullets":["3 à 6 puces En-Tête : description, dans l'ordre des intentions"],"description_courte":"...max 500c...","description_longue":"...max 2000c 4 paragraphes...","mots_cles_recherche":"...espaces minuscules sans accent zero-mot-du-titre moins de 200 octets...","mots_cles_backend":"...complementaires espaces minuscules 100c...","attributs":{"couleur":"...","materiau":"...","theme":"...","pays_origine":"...","occasions":["occ1","occ2","occ3","occ4"],"public_cible_1":"...","public_cible_2":"...","type_article":"..."}}`;
 
   async function processRow(i) {
     const row = allRows[i];
@@ -1667,7 +1761,17 @@ Retourne UNIQUEMENT du JSON valide, sans markdown, sans backticks:
     const occasions = [1,2,3,4].map(n => row[`Type d'occasion ${n}`] || (parentRow?.[`Type d'occasion ${n}`] || '')).filter(Boolean).join(', ');
     const price     = row['Prix de vente TTC'] || '';
 
+    // Carte produit complète : toutes les colonnes Peps renseignées (la seule source de vérité)
+    const PEPS_SKIP = new Set(['Visuels Peps','Image URL 1','Image URL 2','Image URL 3','Inactif','Frais de livraison TTC','Délai de livraison','Prix minimum TTC']);
+    const carte = Object.entries(row).filter(([k,v]) => !PEPS_SKIP.has(k) && String(v||'').trim())
+      .map(([k,v]) => `- ${k} : ${String(v).replace(/\s+/g,' ').substring(0,700)}`).join('\n');
+    const carteParent = parentRow ? Object.entries(parentRow).filter(([k,v]) => !PEPS_SKIP.has(k) && String(v||'').trim() && !String(row[k]||'').trim())
+      .map(([k,v]) => `- ${k} : ${String(v).replace(/\s+/g,' ').substring(0,500)}`).join('\n') : '';
     const userPrompt = `Génère un contenu Amazon UNIQUE et SPÉCIFIQUE pour cette ${isChild ? 'variation enfant' : 'fiche parent'}:
+
+CARTE PRODUIT (données Peps — seule source de faits autorisée) :
+${carte}
+${carteParent ? `\nDonnées héritées du parent ${parentSku} :\n${carteParent}\n` : ''}
 
 SKU: ${sku}
 Marque: ${brand}
@@ -1696,7 +1800,7 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         const res = await fetch(`${PROXY.anthropic}/v1/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-api-key': S.apiKey, 'anthropic-version': '2023-06-01' },
-          body: JSON.stringify({ model: 'claude-sonnet-4-5-20250929', max_tokens: 3000,
+          body: JSON.stringify({ model: pepsModel, max_tokens: 6000,
             system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] })
         });
 
@@ -1716,11 +1820,19 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         if (!raw) throw new Error('Réponse Claude vide');
         let gen;
         try {
-          gen = JSON.parse(raw);
+          gen = pepsParseJSON(raw);
         } catch(parseErr) {
           console.error('Peps JSON parse failed. Raw response:', raw);
           throw new Error(`Parse échoué (stop_reason: ${data.stop_reason})`);
         }
+
+        // Contrôle local instantané des règles (signalé en avertissement, sans nouvel appel IA)
+        const issues = pepsAudit(gen, row, isChild);
+        issues.forEach(x => warnings.push(`SKU ${sku}: ${x}`));
+
+        // Post-traitement des mots-clés : sans accent, sans mot du titre, sans doublon, < 200 octets
+        gen.mots_cles_recherche = pepsCleanKeywords(gen.mots_cles_recherche, [gen.titre_amazon, gen.titre].join(' '), 199);
+        gen.mots_cles_backend   = pepsCleanKeywords(gen.mots_cles_backend, [gen.titre_amazon, gen.titre, gen.mots_cles_recherche].join(' '), 100);
 
         const enriched = pepsEnriched[i];
         // RULE: empty field → always fill · filled field → overwrite only if checked
@@ -1735,9 +1847,14 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         if (!enriched['Marque']) enriched['Marque'] = pepsSanitize(gen.marque || defaultBrand);
 
         // Bullets — individual checkbox per bullet (1-6)
-        (gen.bullets || []).slice(0,6).forEach((b, bi) => {
+        const genBullets = (gen.bullets || []).map(b => pepsSanitize(b)).filter(Boolean).slice(0,6);
+        [0,1,2,3,4,5].forEach(bi => {
           const col = `Bullet point ${bi+1}`;
-          if (canWrite(col, F.bullets[bi])) enriched[col] = pepsSmartTruncate(pepsSanitize(b), 200);
+          if (bi < genBullets.length) {
+            if (canWrite(col, F.bullets[bi])) enriched[col] = pepsSmartTruncate(genBullets[bi], 200);
+          } else if (F.bullets[bi] && genBullets.length >= 3) {
+            enriched[col] = '';
+          }
         });
 
         if (canWrite('Description courte', F.descCourte))
@@ -1746,9 +1863,9 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
           enriched['Description longue'] = pepsSanitize(gen.description_longue || '');
 
         if (canWrite('Mots-clés de recherche', F.kw))
-          enriched['Mots-clés de recherche'] = pepsSanitize(gen.mots_cles_recherche || '').replace(/,/g, ' ').replace(/\s+/g, ' ').substring(0, 200);
+          enriched['Mots-clés de recherche'] = gen.mots_cles_recherche || '';
         if (canWrite('Mots-clés backend', F.kwBackend))
-          enriched['Mots-clés backend'] = pepsSanitize(gen.mots_cles_backend || '').replace(/,/g, ' ').replace(/\s+/g, ' ').substring(0, 100);
+          enriched['Mots-clés backend'] = gen.mots_cles_backend || '';
 
         // Structured attributes — fill only if empty OR attrs checkbox checked
         const attrs = gen.attributs || {};
@@ -1774,7 +1891,7 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
 
         const attrsFilled = ['Couleur','Matériau','Thème',"Type d'article"].filter(c => enriched[c]).length;
         dot.textContent = '✓'; dot.style.color = 'var(--ok)';
-        sub.textContent = `${titleAmazonLen}/75 · 6 bullets · ${attrsFilled}/4 attrs${isChild && varAttrs ? ' · '+varAttrs.split('\n')[0] : ''}`;
+        sub.textContent = `${titleAmazonLen}/75 · ${genBullets.length} puces · ${attrsFilled}/4 attrs · ${issues.length ? '⚠ '+issues.length+' écart(s)' : 'règles OK'}${isChild && varAttrs ? ' · '+varAttrs.split('\n')[0] : ''}`;
         success = true;
         break;
 
