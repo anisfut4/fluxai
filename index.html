@@ -1800,7 +1800,7 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         const res = await fetch(`${PROXY.anthropic}/v1/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-api-key': S.apiKey, 'anthropic-version': '2023-06-01' },
-          body: JSON.stringify({ model: pepsModel, max_tokens: 6000,
+          body: JSON.stringify({ model: pepsModel, max_tokens: 12000,
             system: systemPrompt, messages: [{ role: 'user', content: userPrompt }] })
         });
 
@@ -1816,8 +1816,9 @@ ${isChild && varAttrs ? `IMPORTANT: Cette ligne est une VARIATION spécifique ($
         }
 
         const data = await res.json();
-        const raw  = (data.content?.[0]?.text || '').replace(/```json|```/g,'').trim();
-        if (!raw) throw new Error('Réponse Claude vide');
+        // Opus peut renvoyer d'abord un bloc de réflexion : on ne garde que les blocs de texte
+        const raw  = (data.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('').replace(/```json|```/g,'').trim();
+        if (!raw) throw new Error(`Réponse Claude vide (stop_reason: ${data.stop_reason || '?'}, blocs: ${(data.content||[]).map(c=>c.type).join(',') || 'aucun'})`);
         let gen;
         try {
           gen = pepsParseJSON(raw);
@@ -2561,7 +2562,7 @@ Return ONLY this JSON:
         body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 2000, messages: [{ role: 'user', content: userPrompt }] })
       });
       const data = await res.json();
-      const raw = (data.content?.[0]?.text || '').replace(/```json|```/g,'').trim();
+      const raw = (data.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('').replace(/```json|```/g,'').trim();
       const parsed = JSON.parse(raw);
       document.getElementById('pb-loading').style.display='none';
       document.getElementById('pb-result').style.display='flex';
